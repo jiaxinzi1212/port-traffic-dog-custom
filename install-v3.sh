@@ -48,6 +48,27 @@ def duplicates(conf,objects):
         if sig in seen: yield r
         seen.add(sig)
 '''
+WAN=r'''
+import re,json,subprocess
+import ipaddress
+def wan_devices():
+    # Only consult the kernel routing table. Never send probes.
+    selected=set()
+    for family,dst in (('-4','1.1.1.1'),('-6','2606:4700:4700::1111')):
+        try:
+            rows=json.loads(subprocess.check_output(['ip','-j',family,'route','get',dst],stderr=subprocess.DEVNULL,timeout=3))
+            for row in rows:
+                dev=row.get('dev','')
+                if not re.fullmatch(r'[A-Za-z0-9_.-]+',dev) or re.fullmatch(r'lo|ifb.*|docker.*|br-.*|veth.*|virbr.*|wg.*|tun.*|tap.*|tailscale.*',dev): continue
+                src=row.get('prefsrc') or row.get('src')
+                if src:
+                    addr=ipaddress.ip_address(src)
+                    if addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_unspecified: continue
+                selected.add(dev)
+        except (OSError,ValueError,subprocess.SubprocessError): continue
+    return sorted(selected)
+'''
+COMMON+=WAN
 exec(COMMON)
 PANEL=r'''
 from datetime import datetime,timedelta,timezone
@@ -125,14 +146,18 @@ def usage(title,c,rx=None,tx=None,notes=()):
 try:
     data=json.loads((root/'vps_traffic.json').read_text())
     monthly=data['monthly']
-    items=monthly['ifaces']
+    devices=wan_devices()
+    if not devices: raise RuntimeError('无法识别公网出口')
+    items={i:monthly['ifaces'][i] for i in devices}
     stamp=datetime.fromtimestamp(data['lifetime_raw']['updated_at'],tz)
     if (now-stamp).total_seconds()>180: alert(5,'⚠️ 整机采样超过 3 分钟未更新')
     notes=[]
     if not items: raise ValueError()
     if len(items)>1:
-        notes.append('多网卡合计，可能包含重复路径')
+        notes.append('公网出口合计 · '+safe(' / '.join(devices)))
     usage('整机',ports.get('00',{}),sum(v['rx_bytes'] for v in items.values()),sum(v['tx_bytes'] for v in items.values()),notes)
+except RuntimeError:
+    usage('整机',ports.get('00',{}),notes=['无法识别公网出口，请检查路由'])
 except (OSError,KeyError,TypeError,ValueError,OverflowError):
     usage('整机',ports.get('00',{}),notes=['缺少完整网卡样本'])
 ps=[p for p in ports if p!='00']
@@ -168,10 +193,11 @@ def machine_heading(raw):
         '🇦🇪':'阿联酋 迪拜 AE','🇨🇭':'瑞士 CH','🇫🇮':'芬兰 FI','🇸🇪':'瑞典 SE'}
     prefix=re.sub(r'^[【\[（(\s]+','',name)
     if re.match(r'hong[ -]?kong(?![a-z])',prefix,re.I): return '🇨🇳 '+safe(name)
-    for icon,words in aliases.items():
-        for word in words.split():
-            if prefix.lower().startswith(word.lower()) and not re.match(r'[a-zA-Z\u4e00-\u9fff]',prefix[len(word):]):
-                return icon+' '+safe(name)
+    choices=[(word,icon) for icon,words in aliases.items() for word in words.split()]
+    for word,icon in sorted(choices,key=lambda pair:-len(pair[0])):
+        if not prefix.lower().startswith(word.lower()): continue
+        if re.match('[a-zA-Z]',word) and re.match('[a-zA-Z]',prefix[len(word):]): continue
+        return icon+' '+safe(name)
     return '🖥 '+safe(name)
 out=[('### ' if md else '')+machine_heading(sys.argv[2]),('🟢 监控正常' if not alerts else '有 %d 条提醒'%len(alerts))+'　｜　'+now.strftime('%m-%d %H:%M')]
 for _,t in sorted(alerts,key=lambda x:-x[0])[:4]: out.append(('> ' if md else '')+t)
@@ -202,6 +228,32 @@ def patch(s):
     s=s.replace('in*2 + out*2','in + out').replace('整机伪端口按计费口径预乘（双向乘2/单向乘1）','双向收发各计一次').replace('上行(入站)','入站(RX)').replace('下行(出站)','出站(TX)')
     s=s.replace('delta_rx=$current_rx\n            delta_tx=$current_tx\n        else','delta_rx=$((current_rx < last_rx ? current_rx : current_rx-last_rx))\n            delta_tx=$((current_tx < last_tx ? current_tx : current_tx-last_tx))\n        else')
     s=s.replace('if [ "$file_exists" = "false" ]; then','if [ "$file_exists" = "false" ] || ! jq -e --arg i "$iface" \' .lifetime_raw.ifaces[$i] != null \' <<< "$data" >/dev/null; then')
+    helper="""list_vps_interfaces() {
+    python3 - <<'DOG_WAN'
+"""+WAN+"""
+for i in wan_devices(): print(i)
+DOG_WAN
+}
+
+vps_public_data() {
+    local selected
+    selected=$(list_vps_interfaces | jq -Rsc 'split("\\n") | map(select(length>0))') || return 1
+    vps_read_data | jq -c --argjson devs "$selected" '.monthly.ifaces = ((.monthly.ifaces // {}) | with_entries(select(.key as $k | $devs | index($k))))'
+}
+
+"""
+    s=s[:s.index('list_vps_interfaces() {')]+helper+s[s.index('vps_lock() {'):]
+    for fn in ['get_vps_monthly_raw','get_vps_interface_names']:
+        s=s.replace(fn+'() {\n    local data=$(vps_read_data)',fn+'() {\n    local data=$(vps_public_data)')
+    s=s.replace('            --preview-panel)','''            --show-wan)
+                list_vps_interfaces
+                exit 0 ;;
+            --preview-panel)''')
+    s=s.replace('            --collect-vps-traffic)','''            --show-wan)
+                list_vps_interfaces
+                exit 0 ;;
+            --collect-vps-traffic)''')
+    s=s.replace('local ifaces=($(get_vps_interface_names))\n    if [ ${#ifaces[@]} -eq 0 ]; then\n        return 0','local ifaces=($(get_vps_interface_names))\n    if [ ${#ifaces[@]} -eq 0 ]; then\n        echo "公网出口或样本暂不可用"\n        return 0')
     return render(s)
 
 def render(s):
@@ -274,12 +326,13 @@ def reset_once(cfg,backup):
                     elif d=='out' or (d=='in' and c.get('billing_mode','double')=='double'):
                         sys.exit('缺少端口计数器，未清零：'+p)
         raw={}
+        devices=wan_devices()
         for line in Path('/proc/net/dev').read_text().splitlines()[2:]:
             iface,stats=line.strip().rsplit(':',1)
-            if re.fullmatch('lo|ifb.*|docker0|br-.*|veth.*|virbr.*|wg.*|tun.*|tap.*',iface): continue
+            if iface not in devices: continue
             fields=stats.split()
             raw[iface]=dict(rx_bytes=int(fields[0]),tx_bytes=int(fields[8]))
-        if not raw: sys.exit('没有可统计网卡，未清零')
+        if not raw or set(raw)!=set(devices): sys.exit('公网出口不可用，未清零')
         ts=int(time.time())
         data=dict(lifetime_raw=dict(boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),updated_at=ts,ifaces=raw),
                   monthly=dict(reset_at=ts,ifaces={i:dict(rx_bytes=0,tx_bytes=0) for i in raw}))
@@ -350,15 +403,16 @@ def main():
     original=path.read_text()
     version=identify(original)
     print('识别到旧版',version,'路径',path)
-    fixed=hashlib.sha256(original.encode()).hexdigest()=='27a074060bd2f2fba400e756ca6b17b598d186f7ac1b09e22e52fb4239dc2167'
+    fixed=hashlib.sha256(original.encode()).hexdigest()=='fdaf154cd446b69f53988dce3c5e17fa39b3d342ff90a7a17fba3545a82e8d6c'
     updated=Path(__file__).with_name('script').read_text()
-    if hashlib.sha256(updated.encode()).hexdigest()!='27a074060bd2f2fba400e756ca6b17b598d186f7ac1b09e22e52fb4239dc2167':
+    if hashlib.sha256(updated.encode()).hexdigest()!='fdaf154cd446b69f53988dce3c5e17fa39b3d342ff90a7a17fba3545a82e8d6c':
         sys.exit('构建产物校验失败，停止。')
     print('主程序',path,'已修复' if fixed else '待修复')
     lock=(ROOT/'.restore.lock').open('a') if args.apply else None
     if lock: fcntl.flock(lock,fcntl.LOCK_EX)
     cfg=json.loads((ROOT/'config.json').read_text())
     validate_config(cfg)
+    print('识别到公网出口：',', '.join(wan_devices()) or '未识别，请检查 ip route')
     rows=[]
     if set(cfg['ports'])-{'00'}:
         try: rows=snapshot(cfg)
@@ -412,7 +466,7 @@ target=/usr/local/bin/port-traffic-dog.sh
 curl -fsSL --retry 3 https://raw.githubusercontent.com/zywe03/realm-xwPF/96ab23e86b2f9ce16257e9e98b915fe8f2cb2d5b/port-traffic-dog.sh -o "$work/up"
 python3 "$work/fix.py" --build "$work/up" "$work/script"
 bash -n "$work/script"
-echo "27a074060bd2f2fba400e756ca6b17b598d186f7ac1b09e22e52fb4239dc2167  $work/script" | sha256sum -c -
+echo "fdaf154cd446b69f53988dce3c5e17fa39b3d342ff90a7a17fba3545a82e8d6c  $work/script" | sha256sum -c -
 if [[ $mode != --self-test && ( -e /usr/local/bin/dog || -e $target || -e /root/port-traffic-dog.sh ) ]]; then
     if [[ $mode == --reset-once ]]; then python3 "$work/fix.py" --apply --reset-once; elif [[ $mode == --check ]]; then python3 "$work/fix.py"; else python3 "$work/fix.py" --apply; fi
     exit
