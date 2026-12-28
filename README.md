@@ -6,7 +6,7 @@
 
 通过 iproute2 的本地路由查询识别 IPv4 和 IPv6 出口，不发送探测包。同一网卡去重，分离出口合计。运行 `sudo dog --show-wan` 查看网卡，`sudo dog --preview-panel` 本地预览。识别失败时钉钉提示采集异常。整机按当前出口网卡的全部收发字节统计，含该接口经过的内网流量，不等同于服务商账单。旧的非出口累计保留但不计入当前汇总。切换出口或复杂策略路由可能影响当期汇总。端口统计与限速规则不变。
 
-## 钉钉简报 · V3.7
+## 钉钉简报 · V3.8
 
 按服务器名称开头的地区或常用缩写显示国旗，例如 🇨🇳 香港-野草云、🇺🇸 美国-xx、🇸🇬 SG-01。支持无分隔符的中文名称，例如 🇺🇸 美国年费、🇨🇳 香港野草云。已有旗帜保留，未识别显示 🖥。不查询 IP。
 
@@ -20,16 +20,20 @@
 
 ## Debian / Ubuntu 安装或升级
 
-先备份 VPS。需要 curl、sudo 和网络，面板运行需要 Python 3。首次安装打开配置菜单，设置端口和钉钉 Webhook。V3.7 安装器支持标准 1.0.0 至 1.4.4 的端口流量犬／端口流量狗及其兼容定制版，保留已配置端口。按原路径替换完整主程序，旧脚本内自行修改的代码不会合并。配置和流量文件保留并备份。无法识别的配置、非标准入口和更高版本会停止。早期版本升级后请运行 sudo dog 初始化采集和通知模块，核对限额与定时任务。旧版特殊功能和第三方模块未做全面适配。
+先备份 VPS。下载需要 curl 和网络，非 root 用户需要 sudo，面板运行需要 Python 3。首次安装打开配置菜单，设置端口和钉钉 Webhook。V3.8 安装器支持标准 1.0.0 至 1.4.4 的端口流量犬／端口流量狗及其兼容定制版，保留已配置端口。按原路径替换完整主程序，旧脚本内自行修改的代码不会合并。配置和流量文件保留并备份。无法识别的配置、非标准入口和更高版本会停止。早期版本升级后请运行 sudo dog 初始化采集和通知模块，核对限额与定时任务。旧版特殊功能和第三方模块未做全面适配。
 
 ```bash
-(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -fsSL --retry 3 https://raw.githubusercontent.com/jiaxinzi1212/port-traffic-dog-custom/deb3bfebd7787ba2202710976fdff27bd0530c69/install-v3.sh -o "$f"; echo "291a1d0e1807b297737e6f36ff59957dd12f09086a4efc9765d0b9ae7ff74f93  $f" | sha256sum -c -; bash -n "$f"; sudo bash "$f")
+(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT
+curl -fsSL --retry 3 https://raw.githubusercontent.com/jiaxinzi1212/port-traffic-dog-custom/ba13289f82b2ee34516636799d8fafa6d5da3ea7/install-v3.sh -o "$f"
+echo "2c93fed4b58c4178e0c55faaa5b7ec65dd95705a3754301c03af03ac8a3b9bd8  $f" | sha256sum -c -
+bash -n "$f"
+if [ "$(id -u)" = 0 ]; then bash "$f"; else sudo bash "$f"; fi)
 ```
 
-- 默认升级保留累计。仅当本机旧累计有误时，在安装命令末尾将 `sudo bash "$f"` 改为 `sudo bash "$f" --reset-once`。这会备份后重设整机基线、已配置的端口计数和已用配额，可能解除超额阻断。保留额度、原定重置日和其他配置。每台已有安装仅执行一次，勿删除 .rebaseline-v32。清零期间不要并发修改配置。失败请检查备份和现场状态，不要强制重试。
+- 默认升级保留累计。仅当本机旧累计有误时，给最后一行的两处 `bash "$f"` 都追加 ` --reset-once`。这会备份后重设整机基线、已配置的端口计数和已用配额，可能解除超额阻断。保留额度、原定重置日和其他配置。每台已有安装仅执行一次，勿删除 .rebaseline-v32。清零期间不要并发修改配置。失败请检查备份和现场状态，不要强制重试。
 - 下载脚本后可先运行 `sudo bash install-v3.sh --check` 检查现有规则，或 `bash install-v3.sh --self-test` 仅构建。
 - 已安装时自动备份主脚本和规则快照至 /etc/port-traffic-dog/dog-backup-*，移除匹配的重复计数和配额规则，保留历史累计和已用配额。旧超限可能持续到重置。不要公开配置或备份。
-- `sudo dog --preview-panel` 本地预览。菜单在线更新可能覆盖修改。上游通知模块仍由菜单动态下载。
+- `sudo dog --preview-panel` 本地预览。主程序、Webhook 和 Telegram 模块均已内置，无需再下载项目文件。不同的旧模块会备份至 `/etc/port-traffic-dog/dog-modules-*`。首次补装系统依赖仍需要联网。菜单 5 检查依赖，升级请重新运行本页安装命令。
 - 已通过离线模拟测试，未验证所有内核、转发拓扑和钉钉群。多个网卡可能包含重复路径。
 
 原项目 [zywe03/realm-xwPF](https://github.com/zywe03/realm-xwPF) · [MIT 许可证](https://github.com/zywe03/realm-xwPF/blob/main/LICENSE)（Copyright © 2025 zywe）。
