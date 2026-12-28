@@ -12,14 +12,14 @@
 
 在原有状态通知中使用 Markdown，隐藏收发明细，整机额度使用十格进度条和百分比，端口限速排在用量前面。配置有效额度后，达到 70%、80%、90%、100% 分别提示关注、预警、紧急、已超限。采样延迟、计数器缺失、到期和重复规则也会置顶提示。按已有推送周期汇报，不另设实时推送。无额度时仅显示实际用量。客户端决定背景、字体和图标。
 
-支持直接升级上一版 traffic-v3。首次安装请在 dog 菜单中配置钉钉并启用状态通知。
+支持直接升级旧版 traffic-v3。首次安装请在 dog 菜单中配置钉钉并启用状态通知。
 
 ## Debian / Ubuntu 安装或升级
 
-先备份 VPS。需要 curl、sudo 和网络，面板运行需要 Python 3。首次安装打开配置菜单，设置端口和钉钉 Webhook。升级仅支持指定的原版 1.4.4 和本仓库对应的 V2、V3、V3.1、V3.2、V3.3 和 V3.4，其他版本拒绝覆盖。
+先备份 VPS。需要 curl、sudo 和网络，面板运行需要 Python 3。首次安装打开配置菜单，设置端口和钉钉 Webhook。V3.6 安装器支持标准 1.0.0 至 1.4.4 的端口流量犬／端口流量狗及其兼容定制版，沿用 V3.5 面板。按原路径替换完整主程序，旧脚本内自行修改的代码不会合并。配置和流量文件保留并备份。无法识别的配置、非标准入口和更高版本会停止。早期版本升级后请运行 sudo dog 初始化采集和通知模块，核对限额与定时任务。旧版特殊功能和第三方模块未做全面适配。
 
 ```bash
-(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -fsSL --retry 3 https://raw.githubusercontent.com/jiaxinzi1212/port-traffic-dog-custom/cbf4bfbf39b6ad9fbfce6dd31a9effe19f8304d9/install-v3.sh -o "$f"; echo "29f9b399ace91401cc9790b748fd053310486aa26716aaaeb97c230ec9917387  $f" | sha256sum -c -; bash -n "$f"; sudo bash "$f")
+(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -fsSL --retry 3 https://raw.githubusercontent.com/jiaxinzi1212/port-traffic-dog-custom/46fc8e8e4ed7a2ee3d2ea9d1491b6b7a2c6b5842/install-v3.sh -o "$f"; echo "dd9627dc04da46c035e48fcec0093d0ceb3af851a60137f7702cfa54e75c7886  $f" | sha256sum -c -; bash -n "$f"; sudo bash "$f")
 ```
 
 - 默认升级保留累计。仅当本机旧累计有误时，在安装命令末尾将 `sudo bash "$f"` 改为 `sudo bash "$f" --reset-once`。这会备份后重设整机基线、已配置的端口计数和已用配额，可能解除超额阻断。保留额度、原定重置日和其他配置。每台已有安装仅执行一次，勿删除 .rebaseline-v32。清零期间不要并发修改配置。失败请检查备份和现场状态，不要强制重试。
