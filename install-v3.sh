@@ -104,16 +104,18 @@ def usage(title,c,rx=None,tx=None,notes=()):
                 label='超出额度' if b>cap else ('剩余约' if b and size(cap-b)==size(cap) else '剩余流量')
                 lines.append(label+'　'+bold(size(abs(cap-b))))
             lines.append('流量额度　'+size(cap))
-            if b is not None: lines.append('使用比例　'+pct)
+            if b is not None:
+                filled=10 if b>=cap else min(9,(20*b+cap)//(2*cap))
+                color=['🟩','🟦','🟧','🟥','🟥'][priority]
+                lines.append(color*filled+'⬜'*(10-filled)+' '+pct)
         else: lines.append('流量额度　未设上限')
-        if rx is not None: lines.extend(['↓ 接收　'+size(rx),'↑ 发送　'+size(tx)])
         if cap and q.get('reset_day'): footer.append('每月 %s 日重置'%safe(q['reset_day']))
         footer.append('仅出站统计' if single else '双向统计')
         lines.extend(notes)
         lines.extend(['\n'+heading('⚡ 带宽限制')+chr(10),'当前限速　'+bold(speed)])
     else:
         lines.append(bold(title+(' · 仅出站' if single else '')))
-        lines.append(used+(' / '+size(cap) if cap else '')+'　⚡ '+speed)
+        lines.append('⚡ '+speed+'　'+used+(' / '+size(cap) if cap else ''))
         lines.extend(notes)
     exp=(c.get('expiry') or {}).get('expire_date')
     if exp:
@@ -168,6 +170,7 @@ out.append('🔄 '+'　·　'.join(footer))
 print(('\n\n' if md else '\n').join(out))
 '''
 def patch(s):
+    if hashlib.sha256(s.encode()).hexdigest()=='93ba15ca53ca74b46dcd32204d666fdf3ec34886361f2b65c7819c6828dce540': return render(s)
     if hashlib.sha256(s.encode()).hexdigest()=='ebb08e8401866c7e0b0e49e71f12046ae63867dc5ada70d3d667a3cbddf7d642': return render(s)
     if hashlib.sha256(s.encode()).hexdigest()=='e3933de1150009fbf23d2ac46756726b254c0a78837cb6a9e3e73878ae55d8dd': return render(s)
     if hashlib.sha256(s.encode()).hexdigest()=='0f01c70467a80b31a87e8e774bf5464b518e3194cbe20be6a10fc3166f936dbb':
@@ -294,7 +297,7 @@ def main():
         path=Path(m[1])
     path=path.resolve(strict=True)
     original=path.read_text()
-    fixed=hashlib.sha256(original.encode()).hexdigest()=='93ba15ca53ca74b46dcd32204d666fdf3ec34886361f2b65c7819c6828dce540'
+    fixed=hashlib.sha256(original.encode()).hexdigest()=='e8e5509d0dbce1f75ff193c3f3b1ea726899eb9ef149bf85b4b2b7d1b17ba048'
     updated=original if fixed else patch(original)
     print('主程序',path,'已修复' if fixed else '待修复')
     lock=(ROOT/'.restore.lock').open('a') if args.apply else None
@@ -346,7 +349,7 @@ fi
 curl -fsSL --retry 3 https://raw.githubusercontent.com/zywe03/realm-xwPF/96ab23e86b2f9ce16257e9e98b915fe8f2cb2d5b/port-traffic-dog.sh -o "$work/up"
 python3 "$work/fix.py" --build "$work/up" "$work/script"
 bash -n "$work/script"
-echo "93ba15ca53ca74b46dcd32204d666fdf3ec34886361f2b65c7819c6828dce540  $work/script" | sha256sum -c -
+echo "e8e5509d0dbce1f75ff193c3f3b1ea726899eb9ef149bf85b4b2b7d1b17ba048  $work/script" | sha256sum -c -
 if [[ $mode != --apply && $mode != --reset-once ]]; then echo '构建通过，未安装'; exit; fi
 if [[ -e /etc/port-traffic-dog/config.json ]]; then echo '存在旧配置但找不到原程序，请先核对安装路径'; exit 1; fi
 install -D -m755 "$work/script" "$target"
