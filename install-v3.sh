@@ -153,7 +153,29 @@ if ps:
             return counters[base+d]
         try: usage(title,c,None if c.get('billing_mode')=='single' else get('in'),get('out'))
         except KeyError: usage(title,c,notes=['计数器或规则缺失'])
-out=[('### ' if md else '')+'🖥 '+safe(sys.argv[2]),('🟢 监控正常' if not alerts else '有 %d 条提醒'%len(alerts))+'　｜　'+now.strftime('%m-%d %H:%M')]
+def machine_heading(raw):
+    name=clean(raw)
+    if re.match(r'^[🇦-🇿]{2}',name): return safe(name)
+    aliases={
+        '🇨🇳':'中国 中國 香港 中国香港 澳门 澳門 北京 上海 广州 深圳 杭州 台湾 臺灣 CN HK HKG MO TW China',
+        '🇺🇸':'美国 美國 美西 美东 洛杉矶 圣何塞 西雅图 纽约 达拉斯 芝加哥 US USA LAX SJC',
+        '🇸🇬':'新加坡 狮城 SG SIN Singapore','🇯🇵':'日本 东京 東京 大阪 JP JPN Japan',
+        '🇰🇷':'韩国 韓國 首尔 KR Korea','🇬🇧':'英国 伦敦 UK GB London',
+        '🇩🇪':'德国 法兰克福 DE Germany','🇫🇷':'法国 巴黎 FR France',
+        '🇳🇱':'荷兰 阿姆斯特丹 NL','🇨🇦':'加拿大 温哥华 多伦多 CA Canada',
+        '🇦🇺':'澳大利亚 澳洲 悉尼 AU Australia','🇷🇺':'俄罗斯 莫斯科 RU Russia',
+        '🇮🇳':'印度 孟买 IN India','🇮🇩':'印度尼西亚 印尼 雅加达 ID',
+        '🇲🇾':'马来西亚 马来 吉隆坡 MY','🇹🇭':'泰国 曼谷 TH',
+        '🇻🇳':'越南 VN','🇵🇭':'菲律宾 PH','🇹🇷':'土耳其 TR','🇧🇷':'巴西 BR',
+        '🇦🇪':'阿联酋 迪拜 AE','🇨🇭':'瑞士 CH','🇫🇮':'芬兰 FI','🇸🇪':'瑞典 SE'}
+    prefix=re.sub(r'^[【\[（(\s]+','',name)
+    if re.match(r'hong[ -]?kong(?![a-z])',prefix,re.I): return '🇨🇳 '+safe(name)
+    for icon,words in aliases.items():
+        for word in words.split():
+            if prefix.lower().startswith(word.lower()) and not re.match(r'[a-zA-Z\u4e00-\u9fff]',prefix[len(word):]):
+                return icon+' '+safe(name)
+    return '🖥 '+safe(name)
+out=[('### ' if md else '')+machine_heading(sys.argv[2]),('🟢 监控正常' if not alerts else '有 %d 条提醒'%len(alerts))+'　｜　'+now.strftime('%m-%d %H:%M')]
 for _,t in sorted(alerts,key=lambda x:-x[0])[:4]: out.append(('> ' if md else '')+t)
 if len(alerts)>4: out.append('另有 %d 条提醒'%(len(alerts)-4))
 def block(item):
@@ -170,6 +192,7 @@ out.append('🔄 '+'　·　'.join(footer))
 print(('\n\n' if md else '\n').join(out))
 '''
 def patch(s):
+    if hashlib.sha256(s.encode()).hexdigest()=='e8e5509d0dbce1f75ff193c3f3b1ea726899eb9ef149bf85b4b2b7d1b17ba048': return render(s)
     if hashlib.sha256(s.encode()).hexdigest()=='93ba15ca53ca74b46dcd32204d666fdf3ec34886361f2b65c7819c6828dce540': return render(s)
     if hashlib.sha256(s.encode()).hexdigest()=='ebb08e8401866c7e0b0e49e71f12046ae63867dc5ada70d3d667a3cbddf7d642': return render(s)
     if hashlib.sha256(s.encode()).hexdigest()=='e3933de1150009fbf23d2ac46756726b254c0a78837cb6a9e3e73878ae55d8dd': return render(s)
@@ -209,7 +232,7 @@ dog_enable_panel() {
         eval "$(declare -f webhook_build_payload | sed '1s/^webhook_build_payload/dog_original_payload/')"
     fi
     webhook_build_payload() {
-        if [[ "$1" == dingtalk && "$2" == '### 🖥 '* ]]; then
+        if [[ "$1" == dingtalk && "$2" == '### '* && "$2" == *'#### 📊 流量统计'* ]]; then
             jq -nc --arg m "$2" '{msgtype:"markdown",markdown:{title:($m|split("\n")[0]|ltrimstr("### ")),text:$m}}'
         else
             dog_original_payload "$@"
@@ -224,7 +247,7 @@ dog_enable_panel() {
 }
 """
     if 'dog_enable_panel()' in s:
-        s=s.replace('### 🟦 流量狗｜','### 🖥 ').replace('### 流量狗 · ','### 🖥 ')
+        s=s[:s.index('# DingTalk traffic reports only.')]+hook.lstrip('\n')+s[s.index('\nmain() {\n    check_root'):]
     else:
         s=s.replace('main() {\n    check_root',hook+'\nmain() {\n    check_root').replace('source "$webhook_script"', 'source "$webhook_script"; dog_enable_panel')
     assert s.count('dog_enable_panel()')==1
@@ -297,7 +320,7 @@ def main():
         path=Path(m[1])
     path=path.resolve(strict=True)
     original=path.read_text()
-    fixed=hashlib.sha256(original.encode()).hexdigest()=='e8e5509d0dbce1f75ff193c3f3b1ea726899eb9ef149bf85b4b2b7d1b17ba048'
+    fixed=hashlib.sha256(original.encode()).hexdigest()=='27a074060bd2f2fba400e756ca6b17b598d186f7ac1b09e22e52fb4239dc2167'
     updated=original if fixed else patch(original)
     print('主程序',path,'已修复' if fixed else '待修复')
     lock=(ROOT/'.restore.lock').open('a') if args.apply else None
@@ -349,7 +372,7 @@ fi
 curl -fsSL --retry 3 https://raw.githubusercontent.com/zywe03/realm-xwPF/96ab23e86b2f9ce16257e9e98b915fe8f2cb2d5b/port-traffic-dog.sh -o "$work/up"
 python3 "$work/fix.py" --build "$work/up" "$work/script"
 bash -n "$work/script"
-echo "e8e5509d0dbce1f75ff193c3f3b1ea726899eb9ef149bf85b4b2b7d1b17ba048  $work/script" | sha256sum -c -
+echo "27a074060bd2f2fba400e756ca6b17b598d186f7ac1b09e22e52fb4239dc2167  $work/script" | sha256sum -c -
 if [[ $mode != --apply && $mode != --reset-once ]]; then echo '构建通过，未安装'; exit; fi
 if [[ -e /etc/port-traffic-dog/config.json ]]; then echo '存在旧配置但找不到原程序，请先核对安装路径'; exit 1; fi
 install -D -m755 "$work/script" "$target"
