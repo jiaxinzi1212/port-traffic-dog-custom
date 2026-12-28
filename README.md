@@ -2,12 +2,18 @@
 
 基于上游 1.4.4。双向按收发各一次，单向仅出站。整机和端口分开统计。旧版脚本保留供查阅，请使用 install-v3.sh。
 
+## 钉钉 B + C 面板
+
+在原有状态通知中使用 Markdown，显示整机收发、各线路用量和剩余额度。配置有效额度后，达到 70%、80%、90%、100% 分别提示关注、预警、紧急、已超限。采样延迟、计数器缺失、到期和重复规则也会置顶提示。按已有推送周期汇报，不另设实时推送。无额度时仅显示实际用量。客户端决定背景、字体和图标。
+
+支持直接升级上一版 traffic-v3。首次安装请在 dog 菜单中配置钉钉并启用状态通知。
+
 ## Debian / Ubuntu 安装或升级
 
 先备份 VPS。需要 curl、sudo 和网络，面板运行需要 Python 3。首次安装打开配置菜单，设置端口和钉钉 Webhook。升级仅支持指定的原版 1.4.4 和本仓库对应的 V2，其他版本拒绝覆盖。
 
 ```bash
-(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -fsSL --retry 3 https://raw.githubusercontent.com/jiaxinzi1212/port-traffic-dog-custom/dbc353b459d5273eadfc3868584c29dd41f82915/install-v3.sh -o "$f"; echo "af168140f708597c0f294a82d22cfae035719340fb6b15ad7a81627ae2b0c23b  $f" | sha256sum -c -; bash -n "$f"; sudo bash "$f")
+(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -fsSL --retry 3 https://raw.githubusercontent.com/jiaxinzi1212/port-traffic-dog-custom/d18ff4c17013e80b53c52fab246c9cd0674dc31a/install-v3.sh -o "$f"; echo "cefeaa243eabf99ddf472e0202fea39926f515f7211557a89dd1809e583052d3  $f" | sha256sum -c -; bash -n "$f"; sudo bash "$f")
 ```
 
 - 下载脚本后可先运行 `sudo bash install-v3.sh --check` 检查现有规则，或 `bash install-v3.sh --self-test` 仅构建。
