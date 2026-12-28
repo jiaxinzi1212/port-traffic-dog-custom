@@ -2,7 +2,9 @@
 
 基于上游 1.4.4。双向按收发各一次，单向仅出站。整机和端口分开统计。旧版脚本保留供查阅，请使用 install-v3.sh。
 
-## 钉钉 B + C 面板
+## 钉钉自适应面板
+
+纯入口机保留整机项 00。混用机用 sudo dog 的 1 → 1 添加业务端口，用 2 配置限额。不会自动读取 3XUI。无端口时隐藏端口区。
 
 在原有状态通知中使用 Markdown，显示整机收发、各线路用量和剩余额度。配置有效额度后，达到 70%、80%、90%、100% 分别提示关注、预警、紧急、已超限。采样延迟、计数器缺失、到期和重复规则也会置顶提示。按已有推送周期汇报，不另设实时推送。无额度时仅显示实际用量。客户端决定背景、字体和图标。
 
@@ -10,12 +12,13 @@
 
 ## Debian / Ubuntu 安装或升级
 
-先备份 VPS。需要 curl、sudo 和网络，面板运行需要 Python 3。首次安装打开配置菜单，设置端口和钉钉 Webhook。升级仅支持指定的原版 1.4.4 和本仓库对应的 V2，其他版本拒绝覆盖。
+先备份 VPS。需要 curl、sudo 和网络，面板运行需要 Python 3。首次安装打开配置菜单，设置端口和钉钉 Webhook。升级仅支持指定的原版 1.4.4 和本仓库对应的 V2、V3 和 V3.1，其他版本拒绝覆盖。
 
 ```bash
-(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -fsSL --retry 3 https://raw.githubusercontent.com/jiaxinzi1212/port-traffic-dog-custom/d18ff4c17013e80b53c52fab246c9cd0674dc31a/install-v3.sh -o "$f"; echo "cefeaa243eabf99ddf472e0202fea39926f515f7211557a89dd1809e583052d3  $f" | sha256sum -c -; bash -n "$f"; sudo bash "$f")
+(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -fsSL --retry 3 https://raw.githubusercontent.com/jiaxinzi1212/port-traffic-dog-custom/061feebc625257f8035ea410e0ae9a81e3c2ff23/install-v3.sh -o "$f"; echo "8a00c687f984242e0dfa1dfcd0697975944b2495c96b4263ea82e2d42e5ac7f1  $f" | sha256sum -c -; bash -n "$f"; sudo bash "$f")
 ```
 
+- 默认升级保留累计。仅当本机旧累计有误时，在安装命令末尾将 `sudo bash "$f"` 改为 `sudo bash "$f" --reset-once`。这会备份后重设整机基线、已配置的端口计数和已用配额，可能解除超额阻断。保留额度、原定重置日和其他配置。每台已有安装仅执行一次，勿删除 .rebaseline-v32。清零期间不要并发修改配置。失败请检查备份和现场状态，不要强制重试。
 - 下载脚本后可先运行 `sudo bash install-v3.sh --check` 检查现有规则，或 `bash install-v3.sh --self-test` 仅构建。
 - 已安装时自动备份主脚本和规则快照至 /etc/port-traffic-dog/dog-backup-*，移除匹配的重复计数和配额规则，保留历史累计和已用配额。旧超限可能持续到重置。不要公开配置或备份。
 - `sudo dog --preview-panel` 本地预览。菜单在线更新可能覆盖修改。上游通知模块仍由菜单动态下载。
