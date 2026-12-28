@@ -71,37 +71,50 @@ alerts=[]
 sections=[]
 def alert(level,text):
     alerts.append((level,text))
+def bold(text): return '**'+text+'**' if md else text
+def heading(text): return ('#### ' if md else '▌')+text
+footer=[]
 def usage(title,c,rx=None,tx=None,notes=()):
-    lines=[]
-    priority=0
+    host=title=='整机'
     single=c.get('billing_mode')=='single'
     b=tx if single or tx is None else rx+tx
     q=c.get('quota') or {}
     m=re.fullmatch(r'(\d+)([MGT])B?',str(q.get('monthly_limit','')).upper())
     cap=int(m[1])*1024**('MGT'.index(m[2])+2) if m and q.get('enabled',True) else 0
+    rate=c.get('bandwidth_limit') or {}
+    speed='未设限速'
+    if rate.get('enabled') and rate.get('rate') not in (None,'unlimited'):
+        speed=re.sub(r'(?<=\d)(?=[A-Za-z])',' ',safe(rate['rate']))
+    priority=0
+    lines=[]
+    used=size(b) if b is not None else '无法统计'
     if b is None:
         priority=5
         alert(5,'⚠️ '+title+' · 采集异常')
-        lines.append('无法统计')
-    else:
-        lines.append(('仅出站  ' if single else '双向  ')+size(b)+(' / '+size(cap) if cap else ''))
+    elif cap:
+        priority=sum(b*100>=cap*t for t in (70,80,90,100))
+        pct='不足 0.01%' if 0<b*10000<cap else '%.2f%%'%(100*b/cap)
+        if priority:
+            icon=['','🔵 关注','🟠 预警','🔴 紧急','⛔ 已超限'][priority]
+            alert(priority,icon+' · '+title+' '+pct)
+    if host:
+        lines.append('已用流量　'+bold(used))
         if cap:
-            level=sum(b*100>=cap*t for t in (70,80,90,100))
-            icon=['🟢 正常','🔵 关注','🟠 预警','🔴 紧急','⛔ 已超限'][level]
-            pct='%d.%02d%%'%divmod(10000*b//cap,100)
-            if b and 10000*b<cap: pct='不足 0.01%'
-            if level:
-                priority=level
-                alert(level,icon+' · '+title+' '+pct)
-            lines[-1]=('**' if md else '')+size(b)+('**' if md else '')+'　'+pct
-            lines.append('额度 '+size(cap)+(' · 每月 %s 日重置'%safe(q['reset_day']) if q.get('reset_day') else ''))
-            lines.append('超出 '+size(b-cap) if b>cap else ('剩余约 ' if b and size(cap-b)==size(cap) else '剩余 ')+size(cap-b))
-        if rx is not None: lines.append('↓ 收 '+size(rx)+'　↑ 发 '+size(tx))
-    if b is not None and not cap: lines[0]='已用 '+size(b)
-    title+=(' · 仅出站' if single else ' · 双向')
-    lines.extend(notes)
-    rate=c.get('bandwidth_limit') or {}
-    if rate.get('enabled') and rate.get('rate') not in (None,'unlimited'): lines.append('限速 '+safe(rate['rate']))
+            if b is not None:
+                label='超出额度' if b>cap else ('剩余约' if b and size(cap-b)==size(cap) else '剩余流量')
+                lines.append(label+'　'+bold(size(abs(cap-b))))
+            lines.append('流量额度　'+size(cap))
+            if b is not None: lines.append('使用比例　'+pct)
+        else: lines.append('流量额度　未设上限')
+        if rx is not None: lines.extend(['↓ 接收　'+size(rx),'↑ 发送　'+size(tx)])
+        if cap and q.get('reset_day'): footer.append('每月 %s 日重置'%safe(q['reset_day']))
+        footer.append('仅出站统计' if single else '双向统计')
+        lines.extend(notes)
+        lines.extend(['\n'+heading('⚡ 带宽限制')+chr(10),'当前限速　'+bold(speed)])
+    else:
+        lines.append(bold(title+(' · 仅出站' if single else '')))
+        lines.append(used+(' / '+size(cap) if cap else '')+'　⚡ '+speed)
+        lines.extend(notes)
     exp=(c.get('expiry') or {}).get('expire_date')
     if exp:
         lines.append('截止 '+safe(exp))
@@ -116,12 +129,9 @@ try:
     stamp=datetime.fromtimestamp(data['lifetime_raw']['updated_at'],tz)
     if (now-stamp).total_seconds()>180: alert(5,'⚠️ 整机采样超过 3 分钟未更新')
     notes=[]
-    if len(items)==1: notes.append('网卡 '+safe(next(iter(items)))+' · 采样 '+stamp.strftime('%H:%M'))
-    if monthly.get('reset_at'): notes.append('起算 '+datetime.fromtimestamp(monthly['reset_at'],tz).strftime('%Y-%m-%d %H:%M'))
     if not items: raise ValueError()
     if len(items)>1:
         notes.append('多网卡合计，可能包含重复路径')
-        for i,v in items.items(): notes.append(safe(i)+' ↓ '+size(v['rx_bytes'])+' ↑ '+size(v['tx_bytes']))
     usage('整机',ports.get('00',{}),sum(v['rx_bytes'] for v in items.values()),sum(v['tx_bytes'] for v in items.values()),notes)
 except (OSError,KeyError,TypeError,ValueError,OverflowError):
     usage('整机',ports.get('00',{}),notes=['缺少完整网卡样本'])
@@ -134,31 +144,31 @@ if ps:
     if list(duplicates(cfg,rows)): alert(5,'⚠️ 存在重复规则，读数可能偏高')
     for p in ps:
         c=ports[p]
-        title='端口 '+safe(p)+(' · '+safe(c['remark']) if c.get('remark') else '')
+        title=safe(p)+(' · '+safe(c['remark']) if c.get('remark') else '')
         base='port_'+key(p,c)+'_'
         def get(d):
             if base+d not in refs: raise KeyError()
             return counters[base+d]
         try: usage(title,c,None if c.get('billing_mode')=='single' else get('in'),get('out'))
         except KeyError: usage(title,c,notes=['计数器或规则缺失'])
-def heading(t): return ('#### ' if md else '▌')+t
-out=[('### ' if md else '')+'流量狗 · '+safe(sys.argv[2]),now.strftime('%m-%d %H:%M · 北京时间')]
+out=[('### ' if md else '')+'🖥 '+safe(sys.argv[2]),('🟢 监控正常' if not alerts else '有 %d 条提醒'%len(alerts))+'　｜　'+now.strftime('%m-%d %H:%M')]
 for _,t in sorted(alerts,key=lambda x:-x[0])[:4]: out.append(('> ' if md else '')+t)
 if len(alerts)>4: out.append('另有 %d 条提醒'%(len(alerts)-4))
 def block(item):
-    _,title,lines=item
-    return (heading(title) if item is sections[0] else ('**'+title+'**' if md else title))+'\n\n'+('  \n' if md else '\n').join(lines)
-out.append(block(sections[0]))
-if ps: out.append(heading('端口明细 · %d 项'%len(ps)))
+    return ('  \n' if md else '\n').join(item[2])
+out.extend([heading('📊 流量统计'),block(sections[0])])
+if ps: out.append(heading('🔌 端口明细'))
 for i,item in enumerate(sorted(sections[1:],key=lambda x:-x[0])):
     out.append(block(item))
     if md and len('\n\n'.join(out).encode())>15500:
         out[-1]='还有 %d 项，请在服务器查看。'%(len(ps)-i)
         break
 
+out.append('🔄 '+'　·　'.join(footer))
 print(('\n\n' if md else '\n').join(out))
 '''
 def patch(s):
+    if hashlib.sha256(s.encode()).hexdigest()=='ebb08e8401866c7e0b0e49e71f12046ae63867dc5ada70d3d667a3cbddf7d642': return render(s)
     if hashlib.sha256(s.encode()).hexdigest()=='e3933de1150009fbf23d2ac46756726b254c0a78837cb6a9e3e73878ae55d8dd': return render(s)
     if hashlib.sha256(s.encode()).hexdigest()=='0f01c70467a80b31a87e8e774bf5464b518e3194cbe20be6a10fc3166f936dbb':
         return render(s)
@@ -196,7 +206,7 @@ dog_enable_panel() {
         eval "$(declare -f webhook_build_payload | sed '1s/^webhook_build_payload/dog_original_payload/')"
     fi
     webhook_build_payload() {
-        if [[ "$1" == dingtalk && "$2" == '### 流量狗 · '* ]]; then
+        if [[ "$1" == dingtalk && "$2" == '### 🖥 '* ]]; then
             jq -nc --arg m "$2" '{msgtype:"markdown",markdown:{title:($m|split("\n")[0]|ltrimstr("### ")),text:$m}}'
         else
             dog_original_payload "$@"
@@ -211,7 +221,7 @@ dog_enable_panel() {
 }
 """
     if 'dog_enable_panel()' in s:
-        s=s.replace('🟦 流量狗｜','流量狗 · ')
+        s=s.replace('### 🟦 流量狗｜','### 🖥 ').replace('### 流量狗 · ','### 🖥 ')
     else:
         s=s.replace('main() {\n    check_root',hook+'\nmain() {\n    check_root').replace('source "$webhook_script"', 'source "$webhook_script"; dog_enable_panel')
     assert s.count('dog_enable_panel()')==1
@@ -284,7 +294,7 @@ def main():
         path=Path(m[1])
     path=path.resolve(strict=True)
     original=path.read_text()
-    fixed=hashlib.sha256(original.encode()).hexdigest()=='ebb08e8401866c7e0b0e49e71f12046ae63867dc5ada70d3d667a3cbddf7d642'
+    fixed=hashlib.sha256(original.encode()).hexdigest()=='93ba15ca53ca74b46dcd32204d666fdf3ec34886361f2b65c7819c6828dce540'
     updated=original if fixed else patch(original)
     print('主程序',path,'已修复' if fixed else '待修复')
     lock=(ROOT/'.restore.lock').open('a') if args.apply else None
@@ -336,7 +346,7 @@ fi
 curl -fsSL --retry 3 https://raw.githubusercontent.com/zywe03/realm-xwPF/96ab23e86b2f9ce16257e9e98b915fe8f2cb2d5b/port-traffic-dog.sh -o "$work/up"
 python3 "$work/fix.py" --build "$work/up" "$work/script"
 bash -n "$work/script"
-echo "ebb08e8401866c7e0b0e49e71f12046ae63867dc5ada70d3d667a3cbddf7d642  $work/script" | sha256sum -c -
+echo "93ba15ca53ca74b46dcd32204d666fdf3ec34886361f2b65c7819c6828dce540  $work/script" | sha256sum -c -
 if [[ $mode != --apply && $mode != --reset-once ]]; then echo '构建通过，未安装'; exit; fi
 if [[ -e /etc/port-traffic-dog/config.json ]]; then echo '存在旧配置但找不到原程序，请先核对安装路径'; exit 1; fi
 install -D -m755 "$work/script" "$target"
