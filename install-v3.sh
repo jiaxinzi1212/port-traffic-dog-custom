@@ -12,12 +12,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cat > "$work/fix.py" <<'PYFIX'
 #!/usr/bin/env python3
-"""端口流量狗 1.4.4 离线修复。默认只检查，--apply 才修改。"""
+"""端口流量狗 旧版兼容升级。默认只检查，--apply 才修改。"""
 import os,sys,re,json,hashlib,subprocess,tempfile,shutil,fcntl,argparse
 from pathlib import Path
 ROOT=Path('/etc/port-traffic-dog')
-KNOWN={'21e2963c8fe472e16b26a572a54ee87b472d4d8c4a746a24e6bd1a834919510c',
-       'e8390374934690d9b18cad35884505376580c2dda2b0cbc7cf1b18047243d99a'}
 COMMON=r'''
 import re,json,sys,subprocess
 from pathlib import Path
@@ -192,13 +190,8 @@ out.append('🔄 '+'　·　'.join(footer))
 print(('\n\n' if md else '\n').join(out))
 '''
 def patch(s):
-    if hashlib.sha256(s.encode()).hexdigest()=='e8e5509d0dbce1f75ff193c3f3b1ea726899eb9ef149bf85b4b2b7d1b17ba048': return render(s)
-    if hashlib.sha256(s.encode()).hexdigest()=='93ba15ca53ca74b46dcd32204d666fdf3ec34886361f2b65c7819c6828dce540': return render(s)
-    if hashlib.sha256(s.encode()).hexdigest()=='ebb08e8401866c7e0b0e49e71f12046ae63867dc5ada70d3d667a3cbddf7d642': return render(s)
-    if hashlib.sha256(s.encode()).hexdigest()=='e3933de1150009fbf23d2ac46756726b254c0a78837cb6a9e3e73878ae55d8dd': return render(s)
-    if hashlib.sha256(s.encode()).hexdigest()=='0f01c70467a80b31a87e8e774bf5464b518e3194cbe20be6a10fc3166f936dbb':
-        return render(s)
-    if hashlib.sha256(s.encode()).hexdigest() not in KNOWN: raise SystemExit('主脚本与指定版本不同，停止修改。')
+    if hashlib.sha256(s.encode()).hexdigest()!='21e2963c8fe472e16b26a572a54ee87b472d4d8c4a746a24e6bd1a834919510c':
+        sys.exit('上游构建源校验失败，未执行安装。')
     lines=s.splitlines(True)
     for i in (1903,1911,2324,2332):
         assert lines[i-1:i+3]==lines[i-5:i-1]
@@ -305,6 +298,37 @@ def reset_once(cfg,backup):
         write(marker.name,'done '+str(ts)+' '+str(backup))
         print('已从当前网卡读数重新起算，同时重置 %d 个端口监控项及对应已用配额。'%len(ps))
 
+def identify(s):
+    if not (re.search(r'(?m)^readonly SCRIPT_NAME="端口流量[狗犬]"$',s)
+            and 'readonly CONFIG_DIR="/etc/port-traffic-dog"' in s
+            and 'readonly CONFIG_FILE="$CONFIG_DIR/config.json"' in s
+            and 'create_shortcut_command() {' in s):
+        sys.exit('无法确认是标准端口流量狗安装，未覆盖。')
+    version=re.search(r'(?m)^readonly SCRIPT_VERSION="([0-9]+(?:\.[0-9]+){1,3})"',s)
+    if not version or tuple(map(int,version[1].split('.')))>(1,4,4):
+        sys.exit('版本未知或高于当前上游，未降级。')
+    return version[1]
+
+def validate_config(cfg):
+    if not isinstance(cfg,dict) or not isinstance(cfg.get('ports'),dict) or not isinstance(cfg.get('nftables'),dict):
+        sys.exit('旧配置结构不兼容，未覆盖。')
+    for p,c in cfg['ports'].items():
+        if not re.fullmatch(r'[0-9]+(?:-[0-9]+)?(?:,[0-9]+(?:-[0-9]+)?)*',p) or not isinstance(c,dict):
+            sys.exit('旧端口配置无法识别，未覆盖。')
+        if c.get('billing_mode','double') not in ('single','double') or any(not isinstance(c.get(f,{}),dict) for f in ('quota','bandwidth_limit','expiry')):
+            sys.exit('旧配置的计费、限速或额度字段不兼容，未覆盖。')
+    n=cfg['nftables']
+    if n.get('family') not in ('ip','inet','ip6') or not re.fullmatch('[A-Za-z_][A-Za-z0-9_]*',n.get('table_name','')):
+        sys.exit('不支持该表名或协议族，未覆盖。')
+
+def install_atomic(path,data,mode):
+    with tempfile.NamedTemporaryFile(dir=str(path.parent),delete=False) as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(f.name,mode)
+    os.replace(f.name,path)
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply',action='store_true')
@@ -314,21 +338,35 @@ def main():
     os.umask(0o077)
     wrapper=Path('/usr/local/bin/dog')
     path=Path('/usr/local/bin/port-traffic-dog.sh')
-    if wrapper.exists():
+    if wrapper.is_symlink():
+        path=wrapper.resolve(strict=True)
+    elif wrapper.exists():
         m=re.search(r'(?m)^exec bash "(/[^"]+)" "\$@"$',wrapper.read_text())
-        if not m: sys.exit('无法确认 dog 路径，停止。')
-        path=Path(m[1])
+        if m: path=Path(m[1])
+        else: path=wrapper
+    elif not path.exists() and Path('/root/port-traffic-dog.sh').is_file():
+        path=Path('/root/port-traffic-dog.sh')
     path=path.resolve(strict=True)
     original=path.read_text()
+    version=identify(original)
+    print('识别到旧版',version,'路径',path)
     fixed=hashlib.sha256(original.encode()).hexdigest()=='27a074060bd2f2fba400e756ca6b17b598d186f7ac1b09e22e52fb4239dc2167'
-    updated=original if fixed else patch(original)
+    updated=Path(__file__).with_name('script').read_text()
+    if hashlib.sha256(updated.encode()).hexdigest()!='27a074060bd2f2fba400e756ca6b17b598d186f7ac1b09e22e52fb4239dc2167':
+        sys.exit('构建产物校验失败，停止。')
     print('主程序',path,'已修复' if fixed else '待修复')
     lock=(ROOT/'.restore.lock').open('a') if args.apply else None
     if lock: fcntl.flock(lock,fcntl.LOCK_EX)
     cfg=json.loads((ROOT/'config.json').read_text())
-    n=cfg['nftables']
-    if n['family'] not in ('ip','inet','ip6') or not re.fullmatch('[A-Za-z_][A-Za-z0-9_]*',n['table_name']): sys.exit('不支持该表名或协议族')
-    rows=snapshot(cfg) if set(cfg['ports'])-{'00'} else []
+    validate_config(cfg)
+    rows=[]
+    if set(cfg['ports'])-{'00'}:
+        try: rows=snapshot(cfg)
+        except subprocess.CalledProcessError:
+            tables=json.loads(subprocess.check_output(['nft','-j','list','tables'],timeout=10))['nftables']
+            n=cfg['nftables']
+            if any(t.get('table',{}).get('name')==n['table_name'] and t['table'].get('family')==n['family'] for t in tables) or args.reset_once: raise
+            print('监控表不存在，保留旧备份。请运行 sudo dog 初始化后检查。')
     dup=list(duplicates(cfg,rows))
     batch=''.join("delete rule {family} {table} {chain} handle {handle}\n".format(**r) for r in dup)
     print('待移除的重复计数或配额规则',len(dup))
@@ -344,19 +382,25 @@ def main():
         print('无需重复修改');return
     backup=Path(tempfile.mkdtemp(prefix='dog-backup-',dir=str(ROOT)))
     shutil.copy2(path,backup/'dog.sh')
+    for name in ['config.json','traffic_data.json','vps_traffic.json','reset_history.log']:
+        if (ROOT/name).is_file(): shutil.copy2(ROOT/name,backup/name)
+    if wrapper.is_file(): shutil.copy2(wrapper,backup/'wrapper')
+    if '00' not in cfg['ports'] or not (ROOT/'notifications/webhook.sh').exists():
+        print('首次升级旧结构请运行 sudo dog 初始化整机采集和通知模块。')
     (backup/'table.json').write_text(json.dumps({'nftables':rows}))
     print('本地备份',backup,flush=True)
     if path.read_text()!=original or json.loads((ROOT/'config.json').read_text())!=cfg: sys.exit('配置或脚本已更改，请重新检查。')
     if batch and list(duplicates(cfg,snapshot(cfg)))!=dup: sys.exit('规则已变化，请重新检查。')
     if not fixed:
-        with tempfile.NamedTemporaryFile(dir=str(path.parent),delete=False) as f:
-            f.write(updated.encode())
-        os.chmod(f.name,0o755)
-        os.replace(f.name,path)
+        install_atomic(path,updated.encode(),0o755)
     if batch:
         if subprocess.run(['nft','-f','-'],input=batch.encode()).returncode:
-            sys.exit('脚本已更新，但规则事务失败。请重新检查，暂勿采信统计。')
+            if not fixed: install_atomic(path,(backup/'dog.sh').read_bytes(),(backup/'dog.sh').stat().st_mode & 0o777)
+            sys.exit('规则事务失败，已保留原版本。')
         if list(duplicates(cfg,snapshot(cfg))): sys.exit('仍有重复规则，请检查。')
+    if not wrapper.exists():
+        if not re.fullmatch(r'/[a-zA-Z0-9_./-]+',str(path)): sys.exit('程序已升级，路径不适合自动创建快捷命令。')
+        install_atomic(wrapper,('#!/bin/bash\nexec bash "'+str(path)+'" "$@"\n').encode(),0o755)
     if args.reset_once: reset_once(cfg,backup);return
     print('已修复，保留旧累计值。仅预览请运行 sudo dog --preview-panel')
 if sys.argv[1]=='--build':
@@ -365,14 +409,14 @@ else:
     main()
 PYFIX
 target=/usr/local/bin/port-traffic-dog.sh
-if [[ $mode != --self-test && ( -e /usr/local/bin/dog || -e $target ) ]]; then
-    if [[ $mode == --reset-once ]]; then python3 "$work/fix.py" --apply --reset-once; elif [[ $mode == --check ]]; then python3 "$work/fix.py"; else python3 "$work/fix.py" --apply; fi
-    exit
-fi
 curl -fsSL --retry 3 https://raw.githubusercontent.com/zywe03/realm-xwPF/96ab23e86b2f9ce16257e9e98b915fe8f2cb2d5b/port-traffic-dog.sh -o "$work/up"
 python3 "$work/fix.py" --build "$work/up" "$work/script"
 bash -n "$work/script"
 echo "27a074060bd2f2fba400e756ca6b17b598d186f7ac1b09e22e52fb4239dc2167  $work/script" | sha256sum -c -
+if [[ $mode != --self-test && ( -e /usr/local/bin/dog || -e $target || -e /root/port-traffic-dog.sh ) ]]; then
+    if [[ $mode == --reset-once ]]; then python3 "$work/fix.py" --apply --reset-once; elif [[ $mode == --check ]]; then python3 "$work/fix.py"; else python3 "$work/fix.py" --apply; fi
+    exit
+fi
 if [[ $mode != --apply && $mode != --reset-once ]]; then echo '构建通过，未安装'; exit; fi
 if [[ -e /etc/port-traffic-dog/config.json ]]; then echo '存在旧配置但找不到原程序，请先核对安装路径'; exit 1; fi
 install -D -m755 "$work/script" "$target"
